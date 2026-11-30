@@ -37,6 +37,21 @@ test_all_protocol_spellings_in_source_are_denied if {
     }
 }
 
+test_expanded_ipv6_default_route_is_denied_in_source_and_plan if {
+    cidr := "0:0:0:0:0:0:0:0/0"
+    every network in [{"ipv6_cidr_blocks": ["fd00::/8", cidr]}, {"cidr_ipv6": cidr}] {
+        rule := object.union(network, {"from_port": 0, "to_port": 65535, "protocol": "-1"})
+        every document in [
+            {"resource": {"aws_security_group": {"example": [{"ingress": [rule]}]}}},
+            {"resource_changes": [{"change": {"after": rule}}]},
+            {"planned_values": {"root_module": {"resources": [{"values": rule}]}}},
+        ] {
+            result := data.terraform.deny with input as document
+            result == {"Internet-wide administrative ingress is prohibited", "Internet-wide all-protocol ingress is prohibited"}
+        }
+    }
+}
+
 test_unsafe_after_remains_denied_for_create_update_and_replacement if {
     every actions in [["create"], ["update"], ["no-op"], ["delete", "create"], ["create", "delete"]] {
         result := data.terraform.deny with input as {"resource_changes": [{"change": {
