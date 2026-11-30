@@ -1,6 +1,7 @@
 """Local Slack/PagerDuty protocol receiver. Stores synthetic alerts, sends nothing."""
 import hashlib
 from contextlib import contextmanager
+import io
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,50 @@ import sqlite3
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+
+class PagingServer(ThreadingHTTPServer):
+    max_handlers = 16
+
+    def __init__(self, *args, **kwargs):
+        self._slots = threading.BoundedSemaphore(self.max_handlers)
+        super().__init__(*args, **kwargs)
+
+    def process_request(self, request, client_address):
+        if not self._slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
+
+
+class DeadlineReader(io.RawIOBase):
+    def __init__(self, connection, timeout):
+        self.connection = connection
+        self.deadline = time.monotonic() + timeout
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Request read deadline expired")
+        previous = self.connection.gettimeout()
+        self.connection.settimeout(remaining)
+        try:
+            return self.connection.recv_into(buffer)
+        finally:
+            self.connection.settimeout(previous)
 
 
 class Inbox:
@@ -75,6 +120,15 @@ class Inbox:
 
 def handler(inbox):
     class Handler(BaseHTTPRequestHandler):
+        timeout = 5.0
+
+        def setup(self):
+            super().setup()
+            self.rfile.close()
+            # Use one time budget for the request line, headers and body.
+            # Apply it at each socket read, even inside buffered reads.
+            self.rfile = io.BufferedReader(DeadlineReader(self.connection, self.timeout))
+
         def log_message(self, *_):
             pass
         def respond(self, code, content, mime="application/json"):
@@ -97,7 +151,10 @@ def handler(inbox):
                 length = int(self.headers.get("Content-Length", "0"))
                 if length < 1 or length > 262144:
                     return self.respond(413, {"error": "Body must be 1..262144 bytes"})
-                payload = json.loads(self.rfile.read(length))
+                body = self.rfile.read(length)
+                if len(body) != length:
+                    raise ValueError("Incomplete request body")
+                payload = json.loads(body)
                 if not isinstance(payload, dict):
                     raise ValueError("JSON object required")
                 if self.path == "/fail-next":
@@ -133,4 +190,4 @@ async function refresh(){try{const r=await fetch('/events');if(!r.ok)throw Error
 if __name__ == "__main__":
     path = Path(os.environ.get("INBOX_DB", "/data/inbox.sqlite"))
     path.parent.mkdir(parents=True, exist_ok=True)
-    ThreadingHTTPServer(("0.0.0.0", int(os.environ.get("PORT", "8088"))), handler(Inbox(path))).serve_forever()
+    PagingServer(("0.0.0.0", int(os.environ.get("PORT", "8088"))), handler(Inbox(path))).serve_forever()
