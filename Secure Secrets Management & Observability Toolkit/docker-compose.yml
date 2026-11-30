@@ -48,6 +48,7 @@ services:
       VAULT_ROLE_ID_FILE: /vault/approle/role_id
       VAULT_SECRET_ID_FILE: /vault/approle/secret_id
       SECRET_REFRESH_INTERVAL_MS: ${SECRET_REFRESH_INTERVAL_MS:-60000}
+      ALERT_WEBHOOK_TOKEN: ${ALERT_WEBHOOK_TOKEN:?Set ALERT_WEBHOOK_TOKEN in .env}
       LOG_DIR: /var/log/app
       LOG_LEVEL: ${LOG_LEVEL:-info}
     volumes:
@@ -103,7 +104,8 @@ services:
     image: grafana/grafana:13.2.4
     environment:
       GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in .env}
+      ALERT_WEBHOOK_TOKEN: ${ALERT_WEBHOOK_TOKEN:?Set ALERT_WEBHOOK_TOKEN in .env}
     volumes:
       - grafana-data:/var/lib/grafana
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
