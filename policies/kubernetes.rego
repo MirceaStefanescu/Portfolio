@@ -2,6 +2,12 @@ package kubernetes
 
 import rego.v1
 
+# Kubernetes clients can flatten resource lists before applying their items.
+deny contains "Kubernetes resource lists are unsupported; use one resource per YAML document" if {
+    is_string(input.kind)
+    is_array(input.items)
+}
+
 pod_spec := input.spec if { input.kind == "Pod" }
 pod_spec := input.spec.template.spec if { input.kind in {"Deployment", "StatefulSet", "DaemonSet", "Job", "Rollout"} }
 pod_spec := input.spec.jobTemplate.spec.template.spec if { input.kind == "CronJob" }
