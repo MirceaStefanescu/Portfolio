@@ -398,7 +398,7 @@ test('all-enabled: exact terraform plan-apply arg, Ansible metadata args, correc
       IMAGE_TAG:     'v4',
       TF_ENV:        'local-kind',
       CLUSTER_NAME:  'cicd-demo',
-      ENVIRONMENT:   'staging',
+      ENVIRONMENT:   'staging tier=west',
       GIT_SHA:       'deadbeef',
     });
     assertSpawnOk(r, 'all-enabled');
@@ -422,15 +422,18 @@ test('all-enabled: exact terraform plan-apply arg, Ansible metadata args, correc
 
     const ansibleCall = calls.find(c => c.tool === 'ansible-playbook');
     assert.ok(ansibleCall, 'ansible-playbook must be called');
-    assert.deepEqual(ansibleCall.args, [
+    assert.deepEqual(ansibleCall.args.slice(0, -1), [
       '-i', 'ansible/inventory/local.ini',
       'ansible/playbooks/configure-app.yml',
-      '-e', 'app_environment=staging',
-      '-e', 'release_color=blue',
-      '-e', 'build_id=v4',
-      '-e', 'git_sha=deadbeef',
-      '-e', 'deploy_mode=blue-green',
+      '-e',
     ], 'ansible-playbook args');
+    assert.deepEqual(JSON.parse(ansibleCall.args.at(-1)), {
+      app_environment: 'staging tier=west',
+      release_color: 'blue',
+      build_id: 'v4',
+      git_sha: 'deadbeef',
+      deploy_mode: 'blue-green',
+    }, 'Ansible metadata is passed as five literal values');
 
     const bgCall = calls.find(c => c.tool === 'blue-green.sh');
     assert.ok(bgCall, 'blue-green.sh must be called');
@@ -589,11 +592,7 @@ test('Ansible failure: exit 1, exact 6-call sequence through ansible-playbook', 
       { tool: 'ansible-playbook', args: [
           '-i', 'ansible/inventory/local.ini',
           'ansible/playbooks/configure-app.yml',
-          '-e', 'app_environment=dev',
-          '-e', 'release_color=blue',
-          '-e', 'build_id=v1',
-          '-e', 'git_sha=dev',
-          '-e', 'deploy_mode=blue-green',
+          '-e', '{"app_environment":"dev","release_color":"blue","build_id":"v1","git_sha":"dev","deploy_mode":"blue-green"}',
         ]},
     ], 'ansible-fail');
   } finally {
