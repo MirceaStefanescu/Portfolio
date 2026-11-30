@@ -83,12 +83,12 @@ fi
 
 if [[ "$_RUN_ANSIBLE" == "true" ]]; then
   echo "Running Ansible configuration"
+  ansible_metadata="$(node -e '
+    const [app_environment, release_color, build_id, git_sha, deploy_mode] = process.argv.slice(1);
+    console.log(JSON.stringify({ app_environment, release_color, build_id, git_sha, deploy_mode }));
+  ' -- "${ENVIRONMENT:-dev}" "$_RELEASE_COLOR" "$IMAGE_TAG" "${GIT_SHA:-dev}" "$_DEPLOY_MODE")"
   ansible-playbook -i ansible/inventory/local.ini ansible/playbooks/configure-app.yml \
-    -e "app_environment=${ENVIRONMENT:-dev}" \
-    -e "release_color=${_RELEASE_COLOR}" \
-    -e "build_id=${IMAGE_TAG}" \
-    -e "git_sha=${GIT_SHA:-dev}" \
-    -e "deploy_mode=${_DEPLOY_MODE}"
+    -e "$ansible_metadata"
 fi
 
 if [[ "$_RUN_DEPLOY" == "true" ]]; then
