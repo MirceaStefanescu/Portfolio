@@ -32,7 +32,16 @@ public class AuditLogService {
             }
             events.addLast(event);
         }
-        logger.info("AUDIT actor={} action={} resource={} status={} details={}", actor, action, resource, status, details);
+        logger.info("AUDIT actor={} action={} resource={} status={} details={}", escapeForLog(actor),
+                escapeForLog(action), escapeForLog(resource), escapeForLog(status), escapeForLog(details));
+    }
+
+    // Escape only at the text log boundary; the audit API returns the original values.
+    private static String escapeForLog(String value) {
+        return value == null ? null : value.replace("\\", "\\\\")
+                .replace("\r", "\\r").replace("\n", "\\n")
+                .replace("\u000B", "\\u000B").replace("\f", "\\f").replace("\u0085", "\\u0085")
+                .replace("\u2028", "\\u2028").replace("\u2029", "\\u2029");
     }
 
     public List<AuditEvent> list(int limit) {
