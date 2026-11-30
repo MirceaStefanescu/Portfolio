@@ -9,10 +9,26 @@ import math
 from pathlib import Path
 from statistics import median
 import subprocess
+from urllib.error import URLError
 from urllib.parse import urlencode, urlparse
-from urllib.request import urlopen
+from urllib.request import HTTPRedirectHandler, build_opener
 
 OPT_IN = "finops.demo/allow-idle-scale-down"
+
+
+def allowed_opencost_endpoint(parsed):
+    return (parsed.username is None and parsed.password is None
+            and (parsed.scheme == "https"
+                 or (parsed.scheme == "http" and parsed.hostname in {"127.0.0.1", "localhost", "::1"})))
+
+
+class OpenCostRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # urllib resolves relative destinations before calling this hook.
+        if not allowed_opencost_endpoint(urlparse(newurl)):
+            fp.close()
+            raise URLError("OpenCost redirects require HTTPS or loopback HTTP without URL credentials")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def number(value):
@@ -195,15 +211,14 @@ def main():
         remediate(args)
     elif args.operation == "collect":
         parsed = urlparse(args.url)
-        if parsed.username or parsed.password or parsed.query or parsed.fragment or (
-                parsed.scheme != "https" and not (parsed.scheme == "http" and parsed.hostname in
-                                                  {"127.0.0.1", "localhost", "::1"})):
+        if parsed.query or parsed.fragment or not allowed_opencost_endpoint(parsed):
             parser.error("Use HTTPS or a loopback OpenCost port-forward without credentials in the URL")
         if not args.output:
             parser.error("--output is required")
         query = urlencode({"window": "7d", "step": "1d",
                            "aggregate": "cluster,namespace,controller,label:team", "includeIdle": "true"})
-        with urlopen(args.url.rstrip("/") + "/allocation?" + query, timeout=15) as response:
+        opener = build_opener(OpenCostRedirectHandler())
+        with opener.open(args.url.rstrip("/") + "/allocation?" + query, timeout=15) as response:
             payload = response.read(10_000_001)
         if len(payload) > 10_000_000:
             raise ValueError("Allocation response exceeds 10 MB")

@@ -1,10 +1,25 @@
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+from email.message import Message
+from io import BytesIO
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
-from finops import analyze, from_opencost, idle_plan, number, scale_plan, write_html, OPT_IN
+from unittest.mock import patch
+from urllib.error import URLError
+from urllib.response import addinfourl
+from finops import analyze, from_opencost, idle_plan, main, number, scale_plan, write_html, OPT_IN
+
+
+def allocation_response(url, *, location=None, payload=None):
+    headers = Message()
+    if location is not None:
+        headers["Location"] = location
+    response = addinfourl(BytesIO(json.dumps(payload).encode()), headers, url, 302 if location else 200)
+    response.msg = "Found" if location else "OK"
+    return response
 
 
 class FinopsTests(unittest.TestCase):
@@ -76,6 +91,34 @@ class FinopsTests(unittest.TestCase):
             path = Path(folder) / "report.html"
             write_html({"source": "<script>alert(1)</script>"}, path)
             self.assertNotIn("<script>", path.read_text())
+
+    def test_collect_blocks_remote_http_before_requesting_it(self):
+        base = "https://cost.example"
+        for redirects in (["http://cost.example/final"], ["/next", "http://cost.example/final"]):
+            with self.subTest(redirects=redirects), tempfile.TemporaryDirectory() as folder:
+                output = Path(folder) / "allocation.json"
+                responses = [allocation_response(base + path, location=location)
+                             for path, location in zip(("/allocation", "/next"), redirects)]
+                with patch.object(sys, "argv", ["finops.py", "collect", "--url", base, "--output", str(output)]):
+                    with patch("urllib.request.AbstractHTTPHandler.do_open", side_effect=responses) as transport:
+                        with self.assertRaisesRegex(URLError, "OpenCost redirects require HTTPS"):
+                            main()
+                self.assertEqual(transport.call_count, len(redirects))
+                self.assertFalse(output.exists())
+
+    def test_collect_saves_snapshot_after_allowed_relative_redirect(self):
+        for base in ("https://cost.example", "http://127.0.0.1:9003"):
+            with self.subTest(base=base), tempfile.TemporaryDirectory() as folder:
+                output = Path(folder) / "allocation.json"
+                payload = {"code": 200, "data": [{"workload": {"totalCost": 2, "window": {
+                    "start": "2026-01-01T00:00:00Z", "end": "2026-01-02T00:00:00Z"}}}]}
+                responses = [allocation_response(base + "/allocation", location="/final?window=7d"),
+                             allocation_response(base + "/final?window=7d", payload=payload)]
+                with patch.object(sys, "argv", ["finops.py", "collect", "--url", base, "--output", str(output)]):
+                    with patch("urllib.request.AbstractHTTPHandler.do_open", side_effect=responses) as transport:
+                        main()
+                self.assertEqual(transport.call_args.args[1].full_url, base + "/final?window=7d")
+                self.assertEqual(json.loads(output.read_text())["allocations"][0]["cost"], 2)
 
 
 if __name__ == "__main__":
