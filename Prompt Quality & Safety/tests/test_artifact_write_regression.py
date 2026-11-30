@@ -3,6 +3,8 @@
 import errno
 import json
 import os
+import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -11,6 +13,51 @@ import pytest
 from test_workflow_regression import RecordingModel, make_suite
 
 import prompt_quality_safety.runner as runner
+
+
+@pytest.mark.skipif(os.name != "posix", reason="requires POSIX modes")
+@pytest.mark.parametrize("existing_mode", [None, 0o400, 0o640])
+def test_publication_keeps_artifacts_private(tmp_path, existing_mode):
+    suite, output, before = existing_pair(tmp_path)
+    for name in before:
+        target = output / name
+        if existing_mode is None:
+            target.unlink()
+        else:
+            target.chmod(existing_mode)
+
+    old_umask = os.umask(0o000)
+    try:
+        runner.run_suite(suite, RecordingModel(), output)
+    finally:
+        os.umask(old_umask)
+
+    for name in before:
+        assert stat.S_IMODE((output / name).stat().st_mode) == (
+            0o400 if existing_mode == 0o400 else 0o600
+        )
+
+
+@pytest.mark.skipif(
+    sys.platform != "linux" or not shutil.which("setfacl"), reason="requires Linux ACL tools"
+)
+def test_default_acl_does_not_grant_access_to_rollback_copy(tmp_path, monkeypatch):
+    suite, output, _ = existing_pair(tmp_path)
+    original = output / "summary.json"
+    original.chmod(0o640)
+    subprocess.run(["setfacl", "-m", "d:u:65534:rwx", str(output)], check=True)
+    replace = os.replace
+
+    def fail_second(source, target):
+        if source.name == "cases.jsonl":
+            raise OSError("synthetic replacement failure")
+        replace(source, target)
+
+    monkeypatch.setattr(runner.os, "replace", fail_second)
+    with pytest.raises(OSError, match="synthetic replacement failure"):
+        runner.run_suite(suite, RecordingModel(), output)
+    assert stat.S_IMODE(original.stat().st_mode) == 0o640
+    assert "system.posix_acl_access" not in os.listxattr(original)
 
 
 @pytest.mark.parametrize("existing", [False, True])
@@ -239,6 +286,7 @@ def test_abrupt_child_exit_retains_backups_and_blocks_reexecution(tmp_path):
     script = tmp_path / "interrupted_writer.py"
     script.write_text(
         "import os,sys\nfrom pathlib import Path\n"
+        "os.umask(0)\n"
         "import prompt_quality_safety.runner as runner\n"
         "class Model:\n def generate(self,request): return 'new'\n"
         "original=os.replace\n"
@@ -266,6 +314,10 @@ def test_abrupt_child_exit_retains_backups_and_blocks_reexecution(tmp_path):
     )
     assert result.returncode == 73, result.stderr
     pending = output / ".pqs-artifacts.pending"
+    if os.name == "posix":
+        assert stat.S_IMODE(pending.stat().st_mode) & 0o777 == 0o700
+        for name in ("cases.jsonl", "transaction.json"):
+            assert stat.S_IMODE((pending / name).stat().st_mode) == 0o600
     assert {name: (pending / (name + ".before")).read_bytes() for name in before} == before
     assert (output / "cases.jsonl").read_bytes() == before["cases.jsonl"]
     model = RecordingModel()
