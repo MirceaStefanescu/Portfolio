@@ -71,6 +71,23 @@ class FinopsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             from_opencost({"code": 500, "data": []})
 
+    def test_opencost_history_preserves_order_and_skips_missing_allocations(self):
+        begin = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+        def allocation(day, cost):
+            start = begin + timedelta(days=day)
+            return {"totalCost": cost, "window": {"start": start.isoformat(),
+                                                  "end": (start + timedelta(days=1)).isoformat()}}
+
+        data = [{"a": allocation(0, 8), "historical-only": allocation(0, 99)},
+                {},
+                {"b": allocation(2, 3)},
+                {"a": allocation(3, 2)},
+                {"b": allocation(4, 4), "a": allocation(4, 5), "new": allocation(4, 1)}]
+        rows = from_opencost({"code": 200, "data": data})["allocations"]
+        self.assertEqual([(row["controller"], row["cost"], row["daily_history"]) for row in rows],
+                         [("b", 4, [3]), ("a", 5, [8, 2]), ("new", 1, [])])
+
     def test_html_escapes_untrusted_labels(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "report.html"
