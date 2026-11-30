@@ -2,6 +2,7 @@ import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from string import Formatter
 
 from eval_harness.graders import regex_grade, tool_grade
 from eval_harness.metrics import score_metric
@@ -12,6 +13,7 @@ DEFAULT_PROMPT_TEMPLATE = (
     "You are a helpful assistant. Answer the question using the context if provided.\n\n"
     "Context:\n{context}\n\nQuestion:\n{input}\n\nAnswer:"
 )
+MAX_PROMPT_CHARS = 1_000_000
 
 
 @dataclass
@@ -71,7 +73,22 @@ def build_prompt(record: EvalRecord, template: str) -> str:
         "context": safe_context,
         "id": record.record_id,
     }
-    return template.format_map(_SafeDict(data))
+    parts = []
+    length = 0
+    for literal, field, spec, conversion in Formatter().parse(template):
+        value = ""
+        if field is not None:
+            if not field.isidentifier() or spec or conversion is not None:
+                raise ValueError("Prompt templates support only simple named placeholders.")
+            value = str(data.get(field, ""))
+        length += len(literal) + len(value)
+        if length > MAX_PROMPT_CHARS:
+            raise ValueError(f"Rendered prompt exceeds {MAX_PROMPT_CHARS:,} characters.")
+        if literal:
+            parts.append(literal)
+        if value:
+            parts.append(value)
+    return "".join(parts)
 
 
 def run_evaluation(
@@ -142,8 +159,3 @@ def _aggregate_metrics(
         count = metric_counts.get(metric, 0)
         aggregated[metric] = round(total / count, 4) if count else None
     return aggregated
-
-
-class _SafeDict(dict):
-    def __missing__(self, key: str) -> str:
-        return ""
