@@ -1,5 +1,7 @@
 import requests
 
+from app.db import get_connection
+
 
 def test_create_order(client, monkeypatch):
 
@@ -147,3 +149,34 @@ def test_refund_saga_rejects_late_authorization(client, monkeypatch):
             ).fetchone()[0]
             == 1
         )
+
+
+def test_order_listing_scopes_pages_and_items(client):
+    timestamp = "2026-01-01T00:00:00+00:00"
+    with get_connection() as conn:
+        for order_id, owner in [("a", "alice"), ("b", "alice"), ("c", "bob")]:
+            conn.execute(
+                "INSERT INTO orders VALUES (?, ?, 'paid', 100, 'USD', ?, ?)",
+                (order_id, owner, timestamp, timestamp),
+            )
+            conn.execute(
+                "INSERT INTO order_items VALUES (?, ?, 'Coffee', 1, 100)",
+                (order_id, order_id),
+            )
+
+    scope = {"customer_id": "alice", "limit": 1}
+    page = client.get("/orders", params=scope).json()
+    assert [order["id"] for order in page] == ["b"]
+    assert [item["product_id"] for item in page[0]["items"]] == ["b"]
+    next_page = client.get("/orders", params={**scope, "before": "b"}).json()
+    assert [order["id"] for order in next_page] == ["a"]
+    assert client.get("/orders", params={**scope, "before": "a"}).json() == []
+    assert client.get("/orders", params={**scope, "before": "c"}).status_code == 400
+    assert [order["id"] for order in client.get("/orders?limit=2").json()] == ["c", "b"]
+    assert client.get("/orders?limit=101").status_code == 422
+    assert client.get("/orders", headers={"X-Order-List-Token": ""}).status_code == 403
+
+
+def test_order_listing_fails_closed_when_token_is_missing(client, monkeypatch):
+    monkeypatch.delenv("ORDER_LIST_TOKEN")
+    assert client.get("/orders").status_code == 503
