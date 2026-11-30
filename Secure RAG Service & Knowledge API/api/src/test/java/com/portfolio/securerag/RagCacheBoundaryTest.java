@@ -142,6 +142,32 @@ class RagCacheBoundaryTest {
         verify(f.embedder, times(1)).embedAll(List.of("expiring"));
     }
 
+    @Test void queryCompletesWhileIngestionIsChunking() throws Exception {
+        var f = new Fixture();
+        var chunkingStarted = new CountDownLatch(1);
+        var finishChunking = new CountDownLatch(1);
+        when(f.chunker.chunk(anyString(), anyInt(), anyInt())).thenAnswer(call -> {
+            chunkingStarted.countDown();
+            finishChunking.await();
+            return List.of("fixture content");
+        });
+
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            try {
+                var ingest = executor.submit(() -> f.service.ingest(f.document("fixture content"), "admin"));
+                assertTrue(chunkingStarted.await(5, TimeUnit.SECONDS));
+                var query = executor.submit(() -> f.query("question"));
+                assertNotNull(query.get(5, TimeUnit.SECONDS));
+                verify(f.store, never()).upsertPoints(anyList());
+
+                finishChunking.countDown();
+                assertEquals(1, ingest.get(5, TimeUnit.SECONDS).chunksIngested());
+            } finally {
+                finishChunking.countDown();
+            }
+        }
+    }
+
     @Test void concurrentIdenticalRequestsShareOneRetrievalAndRecordEveryQuery() throws Exception {
         var f = new Fixture();
         var ready = new CountDownLatch(8);
