@@ -1,20 +1,26 @@
 package com.example.realtimechat.config;
 
 import com.example.realtimechat.controller.UserController;
+import jakarta.servlet.http.HttpSessionEvent;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.http.server.ServletServerHttpRequest;
+import org.springframework.http.server.ServletServerHttpResponse;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.simp.stomp.StompCommand;
 import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import org.springframework.messaging.support.AbstractMessageChannel;
 import org.springframework.messaging.support.MessageBuilder;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.mock.web.MockServletContext;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
@@ -147,6 +153,36 @@ class ChatSecurityTest {
         message(StompCommand.SEND, "/app/unknown"))) {
       assertThat(rules.authorize(() -> authenticated, denied).isGranted()).isFalse();
     }
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void revocationDeniesRoomTrafficDuringTransportClosureButAllowsBrokerCleanup() {
+    start(false);
+    var lifecycle = (WebSocketSessionLifecycle) context.getBean("webSocketSessionListener");
+    var request = new MockHttpServletRequest();
+    var session = request.getSession();
+    var event = new HttpSessionEvent(session);
+    lifecycle.sessionCreated(event);
+    var attributes = new HashMap<String, Object>();
+    assertThat(lifecycle.beforeHandshake(new ServletServerHttpRequest(request),
+        new ServletServerHttpResponse(new MockHttpServletResponse()), null, attributes)).isTrue();
+
+    var user = UsernamePasswordAuthenticationToken.authenticated("alice", "unused",
+        AuthorityUtils.createAuthorityList("ROLE_USER"));
+    var rules = (AuthorizationManager<Message<?>>) context.getBean("messageAuthorizationManager");
+    var send = StompHeaderAccessor.create(StompCommand.SEND);
+    send.setDestination("/app/rooms/room/send");
+    send.setSessionAttributes(attributes);
+    Message<?> frame = MessageBuilder.createMessage(new byte[0], send.getMessageHeaders());
+    assertThat(rules.authorize(() -> user, frame).isGranted()).isTrue();
+
+    lifecycle.sessionDestroyed(event);
+    assertThat(rules.authorize(() -> user, frame).isGranted()).isFalse();
+    var disconnect = StompHeaderAccessor.create(StompCommand.DISCONNECT);
+    disconnect.setSessionAttributes(attributes);
+    assertThat(rules.authorize(() -> user,
+        MessageBuilder.createMessage(new byte[0], disconnect.getMessageHeaders())).isGranted()).isTrue();
   }
 
   private static Message<byte[]> connect(CsrfToken stored, String token) {
