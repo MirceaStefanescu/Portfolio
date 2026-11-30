@@ -1,4 +1,5 @@
 const express = require("express");
+const { createHash, timingSafeEqual } = require("node:crypto");
 const logger = require("./logger");
 const metrics = require("./metrics");
 const { fetchVaultSecret } = require("./vault");
@@ -13,6 +14,11 @@ const vaultAddr = process.env.VAULT_ADDR || "http://vault:8200";
 const secretPath = process.env.VAULT_SECRET_PATH || "secret/data/app";
 const roleIdFile = process.env.VAULT_ROLE_ID_FILE;
 const secretIdFile = process.env.VAULT_SECRET_ID_FILE;
+const alertWebhookToken = process.env.ALERT_WEBHOOK_TOKEN;
+const hashAuthorization = (value) => createHash("sha256").update(value).digest();
+const alertAuthorization = alertWebhookToken?.trim()
+  ? hashAuthorization(`Bearer ${alertWebhookToken}`)
+  : null;
 
 const refreshIntervalMs = Number(process.env.SECRET_REFRESH_INTERVAL_MS || 60000);
 
@@ -120,6 +126,10 @@ app.get("/secret", async (req, res) => {
 
 // Local Grafana contact point: records status only, never secret values or external messages.
 app.post("/alerts", (req, res) => {
+  if (!alertAuthorization || !timingSafeEqual(alertAuthorization, hashAuthorization(req.get("Authorization") || ""))) {
+    res.set("WWW-Authenticate", "Bearer");
+    return res.sendStatus(401);
+  }
   if (!Array.isArray(req.body.alerts) || req.body.alerts.length > 100) return res.sendStatus(400);
   for (const alert of req.body.alerts) {
     if (!["firing", "resolved"].includes(alert.status) || typeof alert.labels?.alertname !== "string") return res.sendStatus(400);
