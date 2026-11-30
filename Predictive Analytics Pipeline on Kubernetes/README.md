@@ -146,6 +146,7 @@ Elasticsearch index `predictions` stores JSON documents with `event_type`, `wind
 
 ### Processing notes
 - Both producer and Flink validate the bundled JSON Schema. Invalid Kafka records go to `events.invalid`; Flink exposes accepted/rejected counters. The API rejects malformed requests before publication.
+- Before assigning watermarks, Flink routes records more than five seconds ahead of its worker clock to the same invalid topic. This applies to all Kafka records, including those published through the API. HTTP 202 acknowledges publication to Kafka; Flink validates and quarantines records asynchronously. Historical records keep their original event timestamps and remain subject to the usual event-time window rules during replay.
 - The fitted univariate Gaussian model scores 30-second window averages as absolute z-scores. A score >= 3 is anomalous. `ml/training.csv` contains 20 synthetic normal windows; `ml/validation.csv` has eight held-out windows. `python ml/train.py --check` reproduces the model and checks all eight labels. This demonstrates anomaly detection, not calibrated real-world accuracy.
 
 ## Tests
