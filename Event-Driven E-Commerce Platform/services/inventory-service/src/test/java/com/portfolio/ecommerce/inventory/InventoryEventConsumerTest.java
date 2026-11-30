@@ -1,7 +1,11 @@
 package com.portfolio.ecommerce.inventory;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.TextNode;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import static org.junit.jupiter.api.Assertions.*;
 
 class InventoryEventConsumerTest {
@@ -10,8 +14,20 @@ class InventoryEventConsumerTest {
       new ObjectMapper().findAndRegisterModules(), store);
 
   private String event(String id, String items) {
-    return "{\"orderId\":\"" + id + "\",\"customerId\":\"test\",\"items\":" + items
+    return "{\"orderId\":" + TextNode.valueOf(id) + ",\"customerId\":\"test\",\"items\":" + items
         + ",\"createdAt\":\"2026-10-16T00:00:00Z\"}";
+  }
+
+  @Test
+  @ExtendWith(OutputCaptureExtension.class)
+  void escapesOrderIdOnOneLogLineWithoutChangingTheReservation(CapturedOutput output) {
+    String id = "order\\test\r\n\t\u001b\u0085\u2028\u2029-end";
+    consumer.handleOrderCreated(event(id, "[{\"sku\":\"SKU-123\",\"quantity\":2}]"));
+
+    String expected = "Inventory orderId=order\\\\test\\u000d\\u000a\\u0009\\u001b\\u0085\\u2028\\u2029-end status=RESERVED";
+    assertTrue(output.getOut().lines().anyMatch(line -> line.endsWith(expected)));
+    assertEquals(id, store.getReservation(id).orderId());
+    assertEquals(118, store.getAvailable("SKU-123"));
   }
 
   @Test void duplicateDeliveryDoesNotReserveTwice() {
