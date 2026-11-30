@@ -241,7 +241,9 @@ python scripts/finops.py collect --url http://127.0.0.1:9003 --output /tmp/alloc
 python scripts/finops.py report --input /tmp/allocation.json
 ```
 
-The importer preserves full-day windows and leaves idle/P95 metrics missing when
+The collector requires HTTPS or an explicit loopback HTTP address for the
+initial URL and every redirect, and rejects URL credentials. The importer
+preserves full-day windows and leaves idle/P95 metrics missing when
 OpenCost supplies only averages. Supply independently measured `cpu_p95_m`,
 `memory_p95_mib`, `idle_hours`, `requests_last_24h` and the exact Kubernetes
 `context` to enable the corresponding recommendation or idle decision. Old demo
