@@ -89,7 +89,18 @@ Secrets: use `.env` (see `.env.example`). Do not log prompts containing sensitiv
 
 ### Adding evaluation tasks
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:5584738a16e2cf8882f88354c623d0cdced97641ba7c56b4dc15d23d40c5bbb0 -->
+
 `--prompt-template` and `--metrics` override the corresponding values when `--task` is used. An explicitly empty prompt template is preserved. Dataset paths in task files are relative to the task file directory.
+
+Prompt templates support plain named placeholders: `{input}`, `{context}`, `{expected}`, and `{id}`.
+Unknown names expand to empty text. Use `{{` and `}}` for literal braces. Formatting directives such
+as padding, conversions, and attribute or item access are rejected. A rendered prompt may contain
+at most 1,000,000 characters.
+
+<!-- /coderabbit-ai-generated:v1 -->
 1. Create a JSONL file in `datasets/` with `id`, `input`, `expected`, and optional `context`.
 2. Add a task config in `tasks/` pointing to the dataset, prompt template, and metrics list.
 3. Run: `python -m eval_harness.cli --task tasks/<task>.json`
