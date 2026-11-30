@@ -27,6 +27,8 @@ import org.elasticsearch.action.index.IndexRequest;
 import org.elasticsearch.client.Requests;
 
 public class PredictionJob {
+  private static final Duration MAX_OUT_OF_ORDERNESS = Duration.ofSeconds(5);
+
   public static void main(String[] args) throws Exception {
     String kafkaBootstrap = env("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092");
     String kafkaTopic = env("KAFKA_TOPIC", "events");
@@ -49,7 +51,9 @@ public class PredictionJob {
 
     var validated = env
         .fromSource(source, WatermarkStrategy.noWatermarks(), "kafka-source")
-        .process(new QualityFilter()).name("data-quality");
+        // Keep future skew within the watermark delay so caller timestamps cannot
+        // move the shared watermark past the worker's clock.
+        .process(new QualityFilter(MAX_OUT_OF_ORDERNESS)).name("data-quality");
     validated.getSideOutput(QualityFilter.REJECTED).sinkTo(KafkaSink.<String>builder()
         .setBootstrapServers(kafkaBootstrap)
         .setRecordSerializer(KafkaRecordSerializationSchema.builder()
@@ -57,7 +61,7 @@ public class PredictionJob {
         .setDeliveryGuarantee(DeliveryGuarantee.AT_LEAST_ONCE).build()).name("invalid-events");
     DataStream<Event> events = validated
         .assignTimestampsAndWatermarks(
-            WatermarkStrategy.<Event>forBoundedOutOfOrderness(Duration.ofSeconds(5))
+            WatermarkStrategy.<Event>forBoundedOutOfOrderness(MAX_OUT_OF_ORDERNESS)
                 .withTimestampAssigner((event, timestamp) -> event.timestamp)
                 .withIdleness(Duration.ofSeconds(10))
         );
