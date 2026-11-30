@@ -1,4 +1,5 @@
 const domain = require("./domain");
+const batchSize = 50;
 
 async function startReminders(store, { redisUrl, clock = () => new Date(), intervalMs = 30000 } = {}) {
   let queue, worker, busy = false, closing = false, lastError = null;
@@ -14,7 +15,12 @@ async function startReminders(store, { redisUrl, clock = () => new Date(), inter
       maxRetriesPerRequest: null, ...(url.protocol === "rediss:" ? { tls: {} } : {}) };
     queue = new Queue("habit-reminders", { connection: { ...connection, maxRetriesPerRequest: 1,
       enableOfflineQueue: false, connectTimeout: 1500 } });
-    worker = new Worker("habit-reminders", job => store.transaction(state => domain.deliver(state, job.data.id, clock())), { connection, autorun: false });
+    worker = new Worker("habit-reminders", job => store.transaction(state => {
+      const notification = state.notifications.find(n => n.id === job.data.id);
+      if (notification && job.id === `${notification.id}-${notification.retryCount || 0}`) {
+        domain.deliver(notification, clock());
+      }
+    }), { connection, autorun: false });
     for (const component of [queue, worker]) component.on("error", () => { lastError = "Redis unavailable; pending notifications retained"; });
     worker.waitUntilReady().then(() => {
       if (!closing) return worker.run();
@@ -25,21 +31,26 @@ async function startReminders(store, { redisUrl, clock = () => new Date(), inter
     busy = true;
     try {
       const pending = await store.transaction(state => {
-        domain.reminders(state, clock());
-        return state.notifications.filter(n => n.status === "pending").map(n => ({ id: n.id, retry: n.retryCount || 0 }));
+        const now = clock();
+        domain.reminders(state, now);
+        const batch = state.notifications.filter(n => n.status === "pending").slice(0, batchSize);
+        if (!queue) for (const notification of batch) domain.deliver(notification, now);
+        domain.trimNotificationHistory(state);
+        return queue ? batch.map(n => ({ id: n.id, retry: n.retryCount || 0 })) : [];
       });
+      const failed = new Map();
       for (const { id, retry } of pending) {
-        if (queue) {
-          const jobId = `${id}-${retry}`, existing = await queue.getJob(jobId);
-          if (existing && await existing.getState() === "failed") {
-            await store.transaction(state => {
-              const notification = state.notifications.find(n => n.id === id);
-              if (notification?.status === "pending" && (notification.retryCount || 0) === retry) notification.status = "failed";
-            });
-          } else await queue.add("deliver", { id }, { jobId, attempts: 3, backoff: { type: "exponential", delay: 500 }, removeOnComplete: 1000, removeOnFail: 1000 });
-        }
-        else await store.transaction(state => domain.deliver(state, id, clock()));
+        const jobId = `${id}-${retry}`, existing = await queue.getJob(jobId);
+        if (existing && await existing.getState() === "failed") failed.set(id, retry);
+        else await queue.add("deliver", { id }, { jobId, attempts: 3, backoff: { type: "exponential", delay: 500 }, removeOnComplete: 1000, removeOnFail: 1000 });
       }
+      if (failed.size) await store.transaction(state => {
+        for (const notification of state.notifications) {
+          if (notification.status === "pending" && failed.get(notification.id) === (notification.retryCount || 0)) {
+            notification.status = "failed";
+          }
+        }
+      });
       lastError = null;
     } catch { lastError = "Delivery deferred; durable outbox will be retried"; }
     finally { busy = false; }
