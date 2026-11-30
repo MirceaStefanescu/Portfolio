@@ -29,6 +29,18 @@ not proof of ownership of any external account. There are no authentication cook
 | GET, POST /api/groups | List joined challenges or create one with name, target and days |
 | POST /api/groups/join | Join with an invitation string; repeated joins are idempotent |
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:e772776de0869a8d3a2d87c8100ae74b28c4e22a48c42e6b3b3e220e4f7ea6f0 -->
+
+The outbox accepts up to 250 pending reminders per identity, including up to 50
+pending test reminders. Test requests and retries return 429 when their pending
+limit is reached. Pending reminders are kept until delivery or failure; the
+worker retains the latest 100 delivered or failed records per identity. Scheduled
+reminders deferred by a full outbox are considered again that local day.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
 Create/update habit fields are `name` (1..120 characters), `goal` (0..300),
 `schedule` (daily/weekdays/weekly), `weekday` (0 Sunday..6 Saturday, default Monday),
 `reminderTime` (HH:mm or null), and `channels` (email/push). Unknown fields cannot

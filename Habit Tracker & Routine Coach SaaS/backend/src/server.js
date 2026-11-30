@@ -140,14 +140,16 @@ function createApp({ corsOrigin = process.env.CORS_ORIGIN ?? "http://localhost:5
       weeklyCheckins: checkins.filter(c => c.date >= week && c.date <= today).length, timezone: user.timezone,
       coachType: "rule-based demonstration", habits: habits.map(h => ({ id: h.id, name: h.name, ...domain.progress(h, checkins, today) })) });
   });
-  route("get", "/api/notifications", (_req, state, user) => ok(state.notifications.filter(n => n.userId === user.id).slice(-100).reverse()));
+  route("get", "/api/notifications", (_req, state, user) => ok(state.notifications.filter(n => n.userId === user.id).slice(-domain.inboxLimit).reverse()));
   route("post", "/api/notifications/:id/retry", (req, state, user) => {
     const notification = state.notifications.find(n => n.id === req.params.id && n.userId === user.id) || fail(404, "Notification not found");
     if (notification.status !== "failed") fail(409, "Only failed deliveries can be retried");
+    if (!domain.hasReminderCapacity(state, user.id, 1, !domain.isScheduled(notification))) fail(429, "Reminder outbox is full; try again after delivery");
     notification.retryCount = (notification.retryCount || 0) + 1; notification.status = "pending";
     return ok(notification, 202);
   });
   route("post", "/api/reminders/test", (_req, state, user, now) => {
+    if (!domain.hasReminderCapacity(state, user.id, 2, true)) fail(429, "Reminder outbox is full; try again after delivery");
     const rows = ["email", "push"].map(channel => ({ id: randomUUID(), userId: user.id, key: randomUUID(), channel,
       title: "Demo reminder", body: "A small action today builds tomorrow's routine.", status: "pending", delivery: "local-demo", createdAt: now.toISOString() }));
     state.notifications.push(...rows); return ok(rows, 202);
