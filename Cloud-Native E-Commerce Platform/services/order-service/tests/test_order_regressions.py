@@ -18,12 +18,17 @@ ORDER = {"customer_id": "synthetic", "items": [{"product_id": "one", "quantity":
 
 @pytest.fixture
 def isolated_client(tmp_path, monkeypatch):
+    monkeypatch.setenv("ORDER_LIST_TOKEN", "test-only-order-list-token-0123456789")
     monkeypatch.setenv("DB_PATH", str(tmp_path / "orders.sqlite"))
     monkeypatch.setenv("DATABASE_URL", "")
     monkeypatch.setenv("KAFKA_ENABLED", "false")
     monkeypatch.setenv("RABBITMQ_ENABLED", "false")
     monkeypatch.setenv("OUTBOX_ENABLED", "false")
-    with TestClient(main.app, raise_server_exceptions=False) as client:
+    with TestClient(
+        main.app,
+        headers={"X-Order-List-Token": "test-only-order-list-token-0123456789"},
+        raise_server_exceptions=False,
+    ) as client:
         yield client
 
 

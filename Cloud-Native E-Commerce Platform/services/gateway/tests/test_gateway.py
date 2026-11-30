@@ -12,6 +12,7 @@ from app import main
 @pytest.fixture
 def client(monkeypatch):
     monkeypatch.setenv("JWT_SECRET", "fixture-only-key-not-for-deployment-0123456789")
+    monkeypatch.setenv("ORDER_LIST_TOKEN", "test-only-order-list-token-0123456789")
     limiter = Mock()
     limiter.eval.return_value = [1, 60]
     monkeypatch.setattr(main.redis.Redis, "from_url", Mock(return_value=limiter))
@@ -67,6 +68,34 @@ def test_role_and_customer_isolation(client, monkeypatch):
     response.status_code = 200
     response.json.return_value = [{"customer_id": "alice"}, {"customer_id": "bob"}]
     assert api.get("/orders", headers=headers).json() == [{"customer_id": "alice"}]
+
+
+@pytest.mark.parametrize(
+    ("roles", "scope"), [(["customer"], [("customer_id", "alice")]), (["admin"], [])]
+)
+def test_order_listing_uses_verified_scope(client, monkeypatch, roles, scope):
+    api, _ = client
+    response = Mock(status_code=200, content=b"[]", headers={})
+    response.json.return_value = []
+    send = Mock(return_value=response)
+    monkeypatch.setattr(main.requests, "request", send)
+
+    result = api.get(
+        "/orders?limit=2&before=previous&customer_id=bob&customer_id=",
+        headers={
+            "Authorization": "Bearer " + token(roles=roles),
+            "X-Order-List-Token": "client-value",
+        },
+    )
+    assert result.status_code == 200
+    assert send.call_args.kwargs["params"] == [
+        ("limit", "2"),
+        ("before", "previous"),
+        *scope,
+    ]
+    assert send.call_args.kwargs["headers"] == {
+        "X-Order-List-Token": "test-only-order-list-token-0123456789"
+    }
 
 
 def test_rate_limit_and_store_failure_are_enforced(client):

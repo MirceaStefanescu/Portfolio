@@ -53,6 +53,7 @@ Prereqs:
 Run:
 ```bash
 export JWT_SECRET="$(openssl rand -hex 32)"
+export ORDER_LIST_TOKEN="$(openssl rand -hex 32)"
 make dev
 ```
 

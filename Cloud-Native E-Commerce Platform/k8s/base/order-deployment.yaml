@@ -20,6 +20,11 @@ spec:
           ports:
             - containerPort: 8000
           env:
+            - name: ORDER_LIST_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: commerce-gateway
+                  key: order-list-token
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:

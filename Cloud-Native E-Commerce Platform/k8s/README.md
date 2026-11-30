@@ -14,7 +14,8 @@ done
 kubectl --context "$CTX" create -f k8s/base/namespace.yaml
 kubectl --context "$CTX" apply -f k8s/demo-dependencies.json
 kubectl --context "$CTX" -n cloud-native-ecommerce create secret generic commerce-gateway \
-  --from-literal=jwt-secret="$(openssl rand -hex 32)"
+  --from-literal=jwt-secret="$(openssl rand -hex 32)" \
+  --from-literal=order-list-token="$(openssl rand -hex 32)"
 for service in postgres-products postgres-orders postgres-payments zookeeper kafka rabbitmq; do
   kubectl --context "$CTX" -n cloud-native-ecommerce rollout status "deployment/$service" --timeout=180s
 done
@@ -53,5 +54,6 @@ kind delete cluster --name commerce-demo
 
 For a separately managed cluster, provide real database URLs in `commerce-databases`
 (`product-url`, `order-url`, `payment-url`) and an independently managed signing
-key in `commerce-gateway` (`jwt-secret`). Configure TLS ingress, network policies,
+key (`jwt-secret`) and a separate gateway-to-order-service token (`order-list-token`)
+in `commerce-gateway`. Configure TLS ingress, network policies,
 broker authentication and backups for that environment before exposing it.

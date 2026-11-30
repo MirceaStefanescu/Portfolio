@@ -47,6 +47,11 @@ def get_connection() -> Iterator:
 
 def init_db() -> None:
     with get_connection() as conn:
+        if isinstance(conn, PostgresConnection):
+            # Replicas can start together; IF NOT EXISTS alone can race during DDL.
+            conn.execute(
+                "SELECT pg_advisory_xact_lock(hashtext('commerce.order-service.init_db'))"
+            )
         conn.execute("""CREATE TABLE IF NOT EXISTS outbox (
             id TEXT PRIMARY KEY, order_id TEXT NOT NULL, action TEXT NOT NULL,
             created_at TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
@@ -75,5 +80,13 @@ def init_db() -> None:
                 PRIMARY KEY (order_id, product_id)
             )
             """
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS orders_customer_listing_idx "
+            "ON orders (customer_id, created_at DESC, id DESC)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS orders_listing_idx "
+            "ON orders (created_at DESC, id DESC)"
         )
         conn.commit()
