@@ -60,6 +60,27 @@ class CommerceServiceTest {
     assertEquals("CREATED", service.get(o.orderId).status);
     service.tick(); assertEquals("DELIVERED", service.get(o.orderId).status);
   }
+  @Test void pendingBatchDoesNotStarveLaterCheckoutAndStillRetries() {
+    for (int i = 0; i < 20; i++) {
+      service.accept(new OrderCreatedEvent("pending-" + i, "alice",
+          List.of(new OrderItem("SKU-123", 1)), java.time.Instant.now()));
+    }
+    when(inventory.get("pending-0")).thenThrow(new IllegalStateException("inventory unavailable"));
+    var later = checkout("success");
+
+    service.tick();
+    assertEquals("CREATED", service.get(later.orderId).status);
+    verify(inventory, never()).get(later.orderId);
+
+    service.tick();
+    assertEquals("DELIVERED", service.get(later.orderId).status);
+    assertEquals("CREATED", service.get("pending-0").status);
+    verify(inventory, times(2)).get("pending-0");
+
+    doReturn(new InventoryPort.Reservation("pending-0", "RESERVED", null)).when(inventory).get("pending-0");
+    service.tick();
+    assertEquals("DELIVERED", service.get("pending-0").status);
+  }
   @Test void insufficientStockDoesNotPay() {
     var o = checkout("success");
     when(inventory.get(o.orderId)).thenReturn(new InventoryPort.Reservation(o.orderId, "REJECTED", "stock"));

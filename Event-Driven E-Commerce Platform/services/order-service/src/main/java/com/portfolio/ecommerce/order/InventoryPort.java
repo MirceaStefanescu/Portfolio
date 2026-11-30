@@ -17,10 +17,10 @@ public class InventoryPort {
     client = RestClient.builder().baseUrl(url).requestFactory(factory).build();
   }
   public Reservation get(String id) {
-    try { return client.get().uri("/api/inventory/reservations/{id}", id).retrieve().body(Reservation.class); }
+    try { return client.get().uri("/api/inventory/reservations?orderId={id}", id).retrieve().body(Reservation.class); }
     catch (HttpClientErrorException.NotFound ex) { return null; }
   }
   public void release(String id) {
-    client.post().uri("/api/inventory/reservations/{id}/release", id).retrieve().toBodilessEntity();
+    client.post().uri("/api/inventory/reservations/release?orderId={id}", id).retrieve().toBodilessEntity();
   }
 }
