@@ -11,9 +11,11 @@ public class CommerceService {
   public record Product(String sku, String name, int priceCents, String currency) {}
   public static final List<Product> CATALOG = List.of(new Product("SKU-123", "Demo keyboard", 4900, "USD"),
       new Product("SKU-456", "Demo mouse", 2900, "USD"), new Product("SKU-789", "Demo monitor", 19900, "USD"));
+  private static final int BATCH_SIZE = 20;
   private final SagaStore store;
   private final InventoryPort inventory;
   private final OrderEventPublisher publisher;
+  private String lastAttemptedOrderId; // Only used by the fixed-delay scheduler.
   public CommerceService(SagaStore store, InventoryPort inventory, OrderEventPublisher publisher) {
     this.store = store; this.inventory = inventory; this.publisher = publisher;
   }
@@ -120,9 +122,20 @@ public class CommerceService {
     });
   }
   public void tick() {
-    var ids = store.access(false, s -> s.orders.values().stream()
-        .filter(o -> !Set.of("DELIVERED", "COMPENSATED").contains(o.status)).map(o -> o.orderId).limit(20).toList());
+    var ids = store.access(false, s -> {
+      // Keep the cursor in insertion order, even if its order is now terminal.
+      var orderIds = new ArrayList<>(s.orders.keySet());
+      int index = orderIds.indexOf(lastAttemptedOrderId) + 1;
+      List<String> batch = new ArrayList<>(BATCH_SIZE);
+      for (int visited = 0; visited < orderIds.size() && batch.size() < BATCH_SIZE; visited++) {
+        if (index == orderIds.size()) index = 0;
+        String id = orderIds.get(index++);
+        if (!Set.of("DELIVERED", "COMPENSATED").contains(s.orders.get(id).status)) batch.add(id);
+      }
+      return batch;
+    });
     for (String id : ids) {
+      lastAttemptedOrderId = id;
       try {
         var snapshot = get(id);
         if (snapshot.status.equals("COMPENSATING")) { finishCompensation(id); continue; }
