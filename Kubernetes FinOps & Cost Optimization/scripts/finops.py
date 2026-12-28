@@ -143,6 +143,11 @@ def from_opencost(payload):
         raise ValueError("OpenCost returned no successful allocation sets")
     sets = payload["data"]
     latest = sets[-1]
+    history = defaultdict(list)
+    for old in sets[:-1]:
+        for identity, allocation in old.items():
+            if identity in latest:
+                history[identity].append(allocation["totalCost"])
     rows = []
     for identity, allocation in latest.items():
         props = allocation.get("properties") or {}
@@ -155,7 +160,7 @@ def from_opencost(payload):
                      "controller": props.get("controller", identity),
                      "team": (props.get("labels") or {}).get("team", "unassigned"),
                      "cost": allocation["totalCost"],
-                     "daily_history": [old[identity]["totalCost"] for old in sets[:-1] if identity in old]})
+                     "daily_history": history[identity]})
     # OpenCost averages are not p95 or idle proof; do not invent those metrics.
     return {"source": "OpenCost allocation API", "currency": "USD", "window_hours": 24,
             "captured_at": datetime.now(timezone.utc).isoformat(), "allocations": rows}
