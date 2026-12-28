@@ -20,6 +20,23 @@ test_host_network_for_every_supported_workload if {
         result == {"Host networking is prohibited for application workloads"}
     }
 }
+test_resource_lists_are_denied_before_their_items_can_skip_checks if {
+    spec := {"containers": [{"name": "app", "image": "app:1", "securityContext": {"privileged": true}}]}
+    pod := {"apiVersion": "v1", "kind": "Pod", "spec": spec}
+    direct := data.kubernetes.deny with input as pod
+    direct == {"Container app must not be privileged"}
+
+    typed := {"apiVersion": "v1", "kind": "PodList", "items": [{"spec": spec}]}
+    every manifest in [
+        {"apiVersion": "v1", "kind": "List", "items": [pod]},
+        typed,
+        {"apiVersion": "v1", "kind": "List", "items": [typed]},
+    ] {
+        result := data.kubernetes.deny with input as manifest
+        result == {"Kubernetes resource lists are unsupported; use one resource per YAML document"}
+    }
+}
+
 test_host_pid_for_every_supported_workload if {
     every manifest in workloads({"hostPID": true}) {
         result := data.kubernetes.deny with input as manifest
