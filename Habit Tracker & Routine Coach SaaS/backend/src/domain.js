@@ -76,24 +76,66 @@ function habitInput(input, previous) {
   if (!Array.isArray(result.channels) || result.channels.length > 2 || result.channels.some(c => !["email", "push"].includes(c))) throw new Error("Channels must be email and/or push.");
   return { ...result, name: result.name.trim(), channels: [...new Set(result.channels)] };
 }
-function reminders(state, now, selectedUser) {
-  for (const user of state.users.filter(u => !selectedUser || u.id === selectedUser)) {
+const inboxLimit = 100;
+const pendingLimit = 250;
+const pendingTestLimit = 50;
+const isScheduled = notification => notification.key.includes("/");
+
+function hasReminderCapacity(state, userId, count, test = false) {
+  const pending = state.notifications.filter(n => n.userId === userId && n.status === "pending");
+  return pending.length + count <= pendingLimit &&
+    (!test || pending.filter(n => !isScheduled(n)).length + count <= pendingTestLimit);
+}
+
+function trimNotificationHistory(state) {
+  const retained = new Map();
+  const rows = [];
+  for (let i = state.notifications.length - 1; i >= 0; i--) {
+    const row = state.notifications[i];
+    if (row.status !== "pending") {
+      const count = retained.get(row.userId) || 0;
+      if (count >= inboxLimit) continue;
+      retained.set(row.userId, count + 1);
+    }
+    rows.push(row);
+  }
+  state.notifications = rows.reverse();
+}
+
+function reminders(state, now) {
+  // Keep deduplication independent of inbox retention. All current local dates
+  // are within one day of UTC, even if a user switches their timezone.
+  const utcDate = now.toISOString().slice(0, 10);
+  const first = addDays(utcDate, -1), last = addDays(utcDate, 1);
+  const habits = new Set(state.habits.map(h => h.id));
+  const keys = new Set((state.reminderKeys ?? state.notifications.filter(isScheduled).map(n => n.key))
+    .filter(key => {
+      const [habitId, date] = key.split("/");
+      return habits.has(habitId) && date >= first && date <= last;
+    }));
+  for (const user of state.users) {
+    let available = pendingLimit - state.notifications.filter(n => n.userId === user.id && n.status === "pending").length;
     const today = localDate(now, user.timezone), time = localTime(now, user.timezone);
     for (const habit of state.habits.filter(h => h.userId === user.id)) {
+      if (available <= 0) break;
       if (!habit.reminderTime || time < habit.reminderTime || !due(habit, today) ||
           state.checkins.some(c => c.habitId === habit.id && c.date === today)) continue;
       for (const channel of habit.channels) {
         const key = `${habit.id}/${today}/${channel}`;
-        if (!state.notifications.some(n => n.key === key)) state.notifications.push({ id: randomUUID(), key,
+        if (available <= 0) break;
+        if (keys.has(key)) continue;
+        keys.add(key);
+        available--;
+        state.notifications.push({ id: randomUUID(), key,
           userId: user.id, channel, title: "Habit reminder", body: `Time for ${habit.name}: ${habit.goal}`,
           status: "pending", createdAt: now.toISOString(), delivery: "local-demo" });
       }
     }
   }
+  state.reminderKeys = [...keys];
 }
-function deliver(state, id, now) {
-  const notification = state.notifications.find(n => n.id === id);
-  if (notification && notification.status !== "delivered") {
+function deliver(notification, now) {
+  if (notification?.status === "pending") {
     notification.status = "delivered"; notification.deliveredAt = now.toISOString();
     notification.provider = notification.channel === "push" ? "Firebase-style local inbox" : "Local email inbox";
     if (notification.channel === "push") notification.firebaseMessage = {
@@ -129,4 +171,4 @@ function calendar(state, user, now) {
     folded.push(current); return folded.join("\r\n");
   }).join("\r\n") + "\r\n";
 }
-module.exports = { plans, initialState, validDate, localDate, localTime, addDays, due, progress, seedUser, habitInput, reminders, deliver, csv, calendar };
+module.exports = { plans, initialState, validDate, localDate, localTime, addDays, due, progress, seedUser, habitInput, reminders, deliver, inboxLimit, hasReminderCapacity, isScheduled, trimNotificationHistory, csv, calendar };

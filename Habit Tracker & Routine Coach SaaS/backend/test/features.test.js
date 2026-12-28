@@ -126,6 +126,55 @@ test("local reminders deliver through a durable idempotent outbox without extern
   assert.equal(d.localTime(new Date("2026-10-25T01:30:00Z"), "Europe/Bucharest"), "03:30");
 });
 
+test("SQLite reminder ticks bound delivery and history while preserving scheduled deduplication", async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), "habit-reminders-"));
+  const filename = path.join(directory, "state.sqlite");
+  const store = await SQLiteStore.open(filename);
+  const worker = await startReminders(store, { clock, intervalMs: 60000 });
+  t.after(async () => {
+    await worker.close();
+    await store.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const { login } = await api(t, { store });
+  const alice = await login("alice"), bob = await login("bob");
+
+  await store.transaction(state => {
+    state.habits.filter(h => h.userId === "bob").forEach(h => { h.reminderTime = null; });
+    d.reminders(state, clock());
+    state.notifications.forEach(n => d.deliver(n, clock()));
+    delete state.reminderKeys; // An existing version 1 document stores deduplication keys in its history.
+    for (let i = 0; i < 120; i++) {
+      state.notifications.push({ id: `old-${i}`, key: `old-${i}`, userId: "alice", status: "delivered" });
+    }
+    state.notifications.push({ id: "failed", key: "failed", userId: "alice", channel: "email", status: "failed" });
+  });
+  for (let i = 0; i < 25; i++) {
+    assert.equal((await alice.call("/api/reminders/test", "POST")).status, 202);
+  }
+  assert.equal((await alice.call("/api/reminders/test", "POST")).status, 429);
+  assert.equal((await alice.call("/api/notifications/failed/retry", "POST")).status, 429);
+  assert.equal((await bob.call("/api/reminders/test", "POST")).status, 202);
+
+  const transaction = store.transaction.bind(store);
+  let transactions = 0;
+  store.transaction = fn => { transactions++; return transaction(fn); };
+  await worker.tick();
+  assert.equal(transactions, 1);
+  const first = await transaction(state => state.notifications);
+  assert.equal(first.filter(n => n.userId === "alice").length, 100);
+  assert.equal(first.filter(n => n.status === "pending").length, 2);
+
+  assert.equal((await alice.call("/api/notifications/failed/retry", "POST")).status, 202);
+  await worker.tick();
+  const inbox = await (await bob.call("/api/notifications")).json();
+  assert.equal(inbox.length, 2);
+  assert.ok(inbox.every(n => n.userId === "bob" && n.status === "delivered"));
+  const rows = await transaction(state => state.notifications);
+  assert.equal(rows.find(n => n.id === "failed").status, "delivered");
+  assert.ok(rows.every(n => n.status === "delivered" && !d.isScheduled(n)));
+});
+
 test("CSV avoids formula execution and calendar exports recurring, escaped, folded events", () => {
   const state = d.initialState(), user = d.seedUser(state, "alice", clock());
   state.habits[0].name = '=HYPERLINK("https://invalid.example")';
