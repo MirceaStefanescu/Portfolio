@@ -63,11 +63,27 @@ Prereqs:
 - Docker and Docker Compose
 - Make (optional)
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:626eb08e78028603985c138b272cd10cfa69ed838f8a6cb2a370a1254a73f6b7 -->
+
+Create a local `.env` from `.env.example` if you don't already have one. Set
+`ALERT_WEBHOOK_TOKEN` and `GRAFANA_ADMIN_PASSWORD` to separate random values
+(generate each with `openssl rand -hex 32`). Grafana uses the token to
+authenticate `POST /alerts`; reading the local inbox with `GET /alerts` still
+works without a token.
+
+If you reuse a Grafana volume, change the existing Grafana admin password in
+Grafana before enabling the webhook. The environment setting supplies the
+password only when Grafana first creates the admin account.
+
 Run:
 ```
 make dev
 # or: docker compose up --build
 ```
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 Verify:
 ```
@@ -84,7 +100,13 @@ Open dashboards:
 - Vault: http://localhost:8200 (token: dev-root-token)
 - Kibana: http://localhost:5601
 - Prometheus: http://localhost:9090
-- Grafana: http://localhost:3000 (admin / admin)
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:adc7261a5058b250b1c41ce2fffafa087265e80d25ef74e62a5497b6d0e7ffe5 -->
+
+- Grafana: http://localhost:3000 (user: `admin`; password configured during setup)
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 What to expect:
 - `/secret` returns masked values fetched from Vault.

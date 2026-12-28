@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+export ALERT_WEBHOOK_TOKEN="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
+export GRAFANA_ADMIN_PASSWORD="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
 project="portfolio-secrets-test-$(date +%s)-$$"
 compose=(docker compose -p "$project" -f docker-compose.yml -f tests/compose.test.yml)
 if [[ -n "$(docker ps -aq --filter "label=com.docker.compose.project=$project")$(docker volume ls -q --filter "label=com.docker.compose.project=$project")$(docker network ls -q --filter "label=com.docker.compose.project=$project")" ]]; then
@@ -38,4 +40,34 @@ init_id=$("${compose[@]}" ps --all --quiet vault-init)
 [[ -n "$init_id" ]]
 [[ "$(docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' "$init_id")" == "exited 0" ]]
 "${compose[@]}" exec -T vault sh -c 'test -s /vault/logs/audit.log'
+"${compose[@]}" exec -T app node --input-type=module <<'NODE'
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const url = "http://127.0.0.1:8080/alerts";
+const readInbox = async () => (await fetch(url)).json();
+const send = (name, count, authorization) => fetch(url, {
+  method: "POST",
+  headers: { "Content-Type": "application/json", ...(authorization && { Authorization: authorization }) },
+  body: JSON.stringify({
+    alerts: Array.from({ length: count }, () => ({ status: "resolved", labels: { alertname: name } }))
+  })
+});
+
+const authorized = await send("rotation-recovered", 1, `Bearer ${process.env.ALERT_WEBHOOK_TOKEN}`);
+assert.equal(authorized.status, 200);
+assert.deepEqual(await authorized.json(), { accepted: 1 });
+const history = await readInbox();
+assert.equal(history.length, 1);
+assert.equal(history[0].name, "rotation-recovered");
+assert.equal(history[0].status, "resolved");
+for (const authorization of [undefined, "Bearer incorrect"]) {
+  const response = await send("untrusted-event", 100, authorization);
+  assert.equal(response.status, 401);
+  await response.text();
+}
+assert.deepEqual(await readInbox(), history);
+assert.ok(!readFileSync("/var/log/app/app.log", "utf8").includes("untrusted-event"));
+NODE
 echo "PASS: Vault bootstrap, AppRole secret read and audit file"
+echo "PASS: authenticated alert delivery and rejected inbox writes"

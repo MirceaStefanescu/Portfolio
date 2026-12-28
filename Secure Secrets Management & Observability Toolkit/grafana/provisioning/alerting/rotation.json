@@ -129,7 +129,9 @@
           "disableResolveMessage": false,
           "settings": {
             "url": "http://app:8080/alerts",
-            "httpMethod": "POST"
+            "httpMethod": "POST",
+            "authorization_scheme": "Bearer",
+            "authorization_credentials": "$ALERT_WEBHOOK_TOKEN"
           }
         }
       ]

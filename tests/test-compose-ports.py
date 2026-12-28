@@ -14,6 +14,8 @@ assert files and all(files), "No Compose manifests found"
 environment = os.environ.copy()
 environment["JWT_SECRET"] = secrets.token_urlsafe(32)
 environment["DEV_API_KEY"] = secrets.token_urlsafe(32)
+environment["ALERT_WEBHOOK_TOKEN"] = secrets.token_hex(32)
+environment["GRAFANA_ADMIN_PASSWORD"] = secrets.token_hex(32)
 ports_checked = 0
 for name in files:
     result = subprocess.run(
