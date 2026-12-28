@@ -17,6 +17,12 @@
   environment:
     KUBECONFIG: "{{ kubeconfig }}"
   tasks:
+    - name: Require single-line metadata before rendering the env file
+      ansible.builtin.assert:
+        that:
+          - ([app_environment, release_color, build_id, git_sha, deploy_mode] | map('string') | select('search', '[\r\n\x00]') | list | length) == 0
+        fail_msg: Deployment metadata must not contain carriage returns, line feeds, or NUL bytes.
+
     - name: Ensure deploy directory exists
       ansible.builtin.file:
         path: "{{ deploy_dir }}"

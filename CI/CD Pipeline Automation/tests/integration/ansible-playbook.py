@@ -66,16 +66,15 @@ try:
                  ANSIBLE_PYTHON_INTERPRETER=sys.executable,ANSIBLE_NOCOLOR='1')
     defaults={'ENVIRONMENT':'dev','RELEASE_COLOR':'blue','BUILD_ID':'local','GIT_SHA':'dev','DEPLOY_MODE':'blue-green'}
     def run(name,*,overrides=None,environment=None,deploy=None,context='kind-cicd-demo',kubeconfig=None,
-            fail=None,expected_changed=None):
+            fail=None,expected_changed=None,invalid_metadata=False):
         directory=deploy or scratch/name/'render with spaces'
         extra={'deploy_dir':str(directory),**(overrides or {})}
-        extra_file=scratch/(name+'-vars.json');extra_file.write_text(json.dumps(extra))
         record=scratch/(name+'-calls.jsonl')
         env=dict(clean,RECORDER=str(record),**(environment or {}))
         if fail:env['FAIL_STAGE']=fail
         command=[sys.executable,'-m','ansible.cli.playbook','-i',
                  str(root/'ansible/inventory/local.ini'),str(root/'ansible/playbooks/configure-app.yml'),
-                 '-e','@'+str(extra_file)]
+                 '-e',json.dumps(extra)]
         case_clock=time.monotonic()
         process=subprocess.run(command,cwd=scratch,env=env,capture_output=True,timeout=60)
         raw=process.stdout+process.stderr;(out/(name+'.log')).write_bytes(raw)
@@ -86,12 +85,20 @@ try:
         counts=dict(zip(('ok','changed','unreachable','failed','skipped','rescued','ignored'),map(int,recap.groups())))
         assert all(counts[key]==0 for key in ('unreachable','skipped','rescued','ignored')),counts
         stages=['namespace_build','namespace_apply','configmap_build','configmap_apply']
+        if invalid_metadata:
+            assert process.returncode!=0 and counts['failed']==1,(name,process.returncode,counts)
+            assert 'Deployment metadata must not contain' in text
+            assert not calls and not directory.exists(),(name,calls)
+            rows.append({'name':name,'status':'PASS','seconds':time.monotonic()-case_clock,
+                         'native_exit':process.returncode,'log_sha256':sha(out/(name+'.log'))})
+            print(json.dumps(rows[-1]),flush=True)
+            return
         if fail:
             stages=stages[:stages.index(fail)+1]
             assert process.returncode!=0 and counts['failed']==1,(name,process.returncode,counts)
             assert 'controlled backend failure: '+fail in text
         else:
-            assert process.returncode==0 and counts['failed']==0 and counts['ok']==6,(name,process.returncode,counts)
+            assert process.returncode==0 and counts['failed']==0 and counts['ok']==7,(name,process.returncode,counts)
         if expected_changed is not None:assert counts['changed']==expected_changed,(name,counts)
         assert [call['stage'] for call in calls]==stages,(name,calls)
         namespace=extra.get('namespace','cicd-demo');configmap=extra.get('configmap_name','cicd-demo-env')
@@ -122,8 +129,12 @@ try:
         return directory
     default_dir=run('local_defaults',expected_changed=2)
     run('idempotent_repeat',deploy=default_dir,expected_changed=0)
-    run('metadata_overrides',overrides={'app_environment':'staging','release_color':'green','build_id':'build 42',
+    run('metadata_overrides',overrides={'app_environment':'staging tier=west','release_color':'green','build_id':'build 42',
                                       'git_sha':'abc123','deploy_mode':'rolling'})
+    for var in ('app_environment','release_color','build_id','git_sha','deploy_mode'):
+        run('multiline_'+var,overrides={var:'first\nsecond'},invalid_metadata=True)
+    run('carriage_return',overrides={'app_environment':'staging\r'},invalid_metadata=True)
+    run('nul_byte',overrides={'build_id':'build\x0042'},invalid_metadata=True)
     custom_config=str(scratch/'config with spaces')
     run('context_and_paths',overrides={'namespace':'team-a','configmap_name':'team.settings'},
         environment={'CLUSTER_NAME':'irrelevant','KUBECONTEXT':"fixture context 'quoted'",'KUBECONFIG':custom_config},
