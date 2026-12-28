@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
 import shutil
+import stat
+import sys
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -163,18 +166,32 @@ def summarize(
     }
 
 
+def _open_private(path: str, flags: int) -> int:
+    return os.open(path, flags, 0o600)
+
+
 def write_json(path: Path, payload: dict[str, Any]) -> None:
-    path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    with open(path, "x", encoding="utf-8", opener=_open_private) as handle:
+        json.dump(payload, handle, indent=2)
 
 
 def write_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
-    with path.open("w", encoding="utf-8") as handle:
+    with open(path, "x", encoding="utf-8", opener=_open_private) as handle:
         for row in rows:
             handle.write(json.dumps(row) + "\n")
 
 
 _ARTIFACT_NAMES = ("summary.json", "cases.jsonl")
 _ARTIFACT_PENDING = ".pqs-artifacts.pending"
+
+
+def _linux_access_acl(path: Path) -> bytes | None:
+    try:
+        return os.getxattr(path, "system.posix_acl_access")
+    except OSError as error:
+        if error.errno not in (errno.ENODATA, errno.ENOTSUP):
+            raise
+        return None
 
 
 def _artifact_digest(path: Path) -> str | None:
@@ -207,30 +224,63 @@ def write_artifacts(output: Path, summary: dict[str, Any], cases: list[dict[str,
     _check_artifact_targets(output)
     output.mkdir(parents=True, exist_ok=True)
     pending = output / _ARTIFACT_PENDING
-    pending.mkdir()  # Exclusive creation; a live or interrupted writer owns an existing directory.
+    pending.mkdir(mode=0o700)  # Exclusive creation; a second writer must stop.
     before: dict[str, str | None] = {}
+    previous: dict[str, os.stat_result] = {}
     after: dict[str, str | None] = {}
     published: list[str] = []
     try:
+        if sys.platform == "linux":
+            # Backups must inherit access rules only from the original via copy2.
+            try:
+                os.removexattr(pending, "system.posix_acl_default")
+            except OSError as error:
+                if error.errno not in (errno.ENODATA, errno.ENOTSUP):
+                    raise
         for name in _ARTIFACT_NAMES:
             target = output / name
             before[name] = _artifact_digest(target)
             if before[name] is not None:
-                shutil.copy2(target, pending / (name + ".before"))
-                if _artifact_digest(pending / (name + ".before")) != before[name]:
+                previous[name] = target.stat()
+                backup = pending / (name + ".before")
+                shutil.copy2(target, backup)
+                if os.name == "posix":
+                    backup_stat = backup.stat()
+                    if backup_stat.st_uid != previous[name].st_uid:
+                        raise PermissionError(
+                            f"Cannot replace an artifact owned by another user: {target}"
+                        )
+                    if backup_stat.st_gid != previous[name].st_gid:
+                        os.chown(backup, -1, previous[name].st_gid)
+                if _artifact_digest(backup) != before[name]:
                     raise RuntimeError(f"Artifact changed during backup: {target}")
+                if sys.platform == "linux" and _linux_access_acl(backup) != _linux_access_acl(
+                    target
+                ):
+                    raise RuntimeError(f"Could not preserve artifact access ACL: {target}")
         write_json(pending / "summary.json", summary)
         write_jsonl(pending / "cases.jsonl", cases)
         after = {name: _artifact_digest(pending / name) for name in _ARTIFACT_NAMES}
         journal = {"schema": "pqs-artifact-write/1", "before": before, "after": after}
-        with (pending / "transaction.json").open("x", encoding="utf-8") as handle:
+        with open(
+            pending / "transaction.json", "x", encoding="utf-8", opener=_open_private
+        ) as handle:
             json.dump(journal, handle, indent=2)
             handle.flush()
             os.fsync(handle.fileno())
         for name in _ARTIFACT_NAMES:
-            if _artifact_digest(output / name) != before[name]:
-                raise RuntimeError(f"Artifact changed before replacement: {output / name}")
-            os.replace(pending / name, output / name)
+            target = output / name
+            staged = pending / name
+            if _artifact_digest(target) != before[name]:
+                raise RuntimeError(f"Artifact changed before replacement: {target}")
+            if os.name == "posix" and name in previous:
+                prior = previous[name]
+                current = target.stat()
+                if (current.st_ino, current.st_ctime_ns) != (prior.st_ino, prior.st_ctime_ns):
+                    raise RuntimeError(f"Artifact changed before replacement: {target}")
+                # Creation already honored the umask; retain stricter owner permissions.
+                staged.chmod(staged.stat().st_mode & prior.st_mode & (stat.S_IRUSR | stat.S_IWUSR))
+            os.replace(staged, target)
             published.append(name)
     except BaseException as original:
         recovery_errors = []
