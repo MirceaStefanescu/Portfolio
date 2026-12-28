@@ -114,6 +114,15 @@ def forward(resource, path, method, authorization, body, query):
         if not isinstance(payload, dict):
             raise HTTPException(400, "Order object required")
         payload["customer_id"] = subject
+    internal_headers = {}
+    if resource == "orders" and method == "GET" and not path:
+        token = os.environ.get("ORDER_LIST_TOKEN", "")
+        if len(token) < 32:
+            raise HTTPException(503, "Order listing is not configured")
+        internal_headers["X-Order-List-Token"] = token
+        query = [(key, value) for key, value in query if key in ("limit", "before")]
+        if not admin:
+            query.append(("customer_id", subject))
     try:
         if resource == "orders" and path and not admin:
             owner = requests.get(base + "/orders/" + path.split("/")[0], timeout=5)
@@ -123,7 +132,13 @@ def forward(resource, path, method, authorization, body, query):
             if owner.json()["customer_id"] != subject:
                 raise HTTPException(403, "Order belongs to another customer")
         upstream = requests.request(
-            method, url, params=query, json=payload, timeout=15, allow_redirects=False
+            method,
+            url,
+            params=query,
+            json=payload,
+            headers=internal_headers,
+            timeout=15,
+            allow_redirects=False,
         )
     except requests.RequestException as error:
         raise HTTPException(502, "Upstream service unavailable") from error

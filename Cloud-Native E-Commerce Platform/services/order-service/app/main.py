@@ -1,15 +1,17 @@
 import logging
 import os
+import secrets
 import sqlite3
 import threading
 import uuid
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from typing import Annotated
 
 import pika
 import psycopg
 import requests
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.responses import Response
 from kafka.errors import KafkaError
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, generate_latest
@@ -185,15 +187,58 @@ def handle_payment_event(event: dict) -> None:
 
 
 @app.get("/orders", response_model=list[Order])
-def list_orders() -> list[Order]:
+def list_orders(
+    x_order_list_token: Annotated[str, Header()] = "",
+    customer_id: str | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    before: Annotated[str | None, Query(max_length=36)] = None,
+) -> list[Order]:
+    token = os.environ.get("ORDER_LIST_TOKEN", "")
+    if len(token) < 32:
+        raise HTTPException(503, "Order listing is not configured")
+    if not secrets.compare_digest(x_order_list_token.encode(), token.encode()):
+        raise HTTPException(403, "Internal order listing credentials required")
+
+    filters = []
+    params = []
+    if customer_id is not None:
+        filters.append("customer_id = ?")
+        params.append(customer_id)
+
     with get_connection() as conn:
-        rows = conn.execute("SELECT * FROM orders ORDER BY created_at DESC").fetchall()
-    orders = []
-    for row in rows:
-        order_id = row["id"]
-        items = _load_items(order_id)
-        orders.append(Order(items=items, **dict(row)))
-    return orders
+        if before is not None:
+            cursor_filters = " AND ".join(["id = ?", *filters])
+            cursor = conn.execute(
+                "SELECT created_at FROM orders WHERE " + cursor_filters,
+                (before, *params),
+            ).fetchone()
+            if cursor is None:
+                raise HTTPException(400, "Invalid order cursor")
+            filters.append("(created_at, id) < (?, ?)")
+            params.extend((cursor["created_at"], before))
+
+        where = " WHERE " + " AND ".join(filters) if filters else ""
+        rows = conn.execute(
+            "SELECT * FROM orders"
+            + where
+            + " ORDER BY created_at DESC, id DESC LIMIT ?",
+            (*params, limit),
+        ).fetchall()
+        if not rows:
+            return []
+
+        items = {row["id"]: [] for row in rows}
+        placeholders = ",".join("?" for _ in rows)
+        item_rows = conn.execute(
+            "SELECT order_id, product_id, name, quantity, price_cents FROM order_items "
+            "WHERE order_id IN (" + placeholders + ")",
+            tuple(items),
+        ).fetchall()
+        for item_row in item_rows:
+            item = dict(item_row)
+            items[item.pop("order_id")].append(OrderItem(**item))
+
+    return [Order(items=items[row["id"]], **dict(row)) for row in rows]
 
 
 @app.get("/orders/{order_id}", response_model=Order)

@@ -25,6 +25,11 @@ spec:
                 secretKeyRef:
                   name: commerce-gateway
                   key: jwt-secret
+            - name: ORDER_LIST_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: commerce-gateway
+                  key: order-list-token
             - name: REDIS_URL
               value: redis://gateway-redis:6379/0
           readinessProbe:

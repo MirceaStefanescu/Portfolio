@@ -56,6 +56,8 @@ def main():
     parser.add_argument("--docker", default="docker")
     args = parser.parse_args()
     os.environ["JWT_SECRET"] = secrets.token_urlsafe(48)
+    list_headers = {"X-Order-List-Token": secrets.token_urlsafe(48)}
+    os.environ["ORDER_LIST_TOKEN"] = list_headers["X-Order-List-Token"]
     os.environ["RATE_LIMIT_PER_MINUTE"] = "5"
     project = "portfolio-brokers-" + uuid.uuid4().hex[:12]
     docker = [args.docker]
@@ -118,6 +120,7 @@ def main():
 
             forbidden_gateway("/products", {}, 401)
             alice = gateway_headers("alice")
+            admin = gateway_headers("list-admin", "admin")
             forbidden_gateway("/products", alice, 403, {"name": "forbidden"})
             request(urls["gateway"], "/products", headers=alice)
             limited = gateway_headers("rate-limit-fixture")
@@ -136,6 +139,13 @@ def main():
             wait_for("RabbitMQ request and Kafka result update the order", lambda: paid(order["id"]))
             forbidden_gateway("/orders/" + order["id"], alice, 403)
             assert request(urls["gateway"], "/orders", headers=alice) == []
+            assert request(urls["gateway"], "/orders?customer_id=integration-only", headers=alice) == []
+            admin_page = request(urls["gateway"], "/orders?limit=1", headers=admin)
+            assert [entry["id"] for entry in admin_page] == [order["id"]]
+            assert request(urls["gateway"], "/orders?before=" + order["id"], headers=admin) == []
+            owner_page = request(urls["gateway"], "/orders", headers=gateway_headers("integration-only"))
+            assert [entry["id"] for entry in owner_page] == [order["id"]]
+            assert owner_page[0]["items"] == order["items"]
             payments = request(urls["payment-service"], "/payments?order_id=" + order["id"])
             assert len(payments) == 1 and payments[0]["amount_cents"] == 2500
             duplicate = request(urls["payment-service"], "/payments", {"order_id": order["id"], "amount_cents": 2500, "currency": "USD"})
@@ -160,7 +170,7 @@ def main():
             assert request(urls["payment-service"], "/payments?order_id=" + outage_order["id"]) == persisted
             # Outbox recovery must finish without the caller invoking retry-delivery.
             wait_for("Order outbox automatically drained", lambda: run(compose + ["exec", "-T", "postgres-orders", "psql", "-U", "orders", "-d", "orders", "-tAc", "SELECT COUNT(*) FROM outbox"]).stdout.strip() == "0")
-            assert len(request(urls["order-service"], "/orders")) == 2
+            assert len(request(urls["order-service"], "/orders", headers=list_headers)) == 2
             print("PASS: outage recovery did not duplicate or change the saved payment", flush=True)
 
             run(compose + ["stop", "rabbitmq"])
@@ -176,7 +186,7 @@ def main():
             run(compose + ["start", "rabbitmq"])
             wait_for("RabbitMQ recovered", lambda: broker_ready("rabbitmq", "rabbitmq-diagnostics", "-q", "check_running"))
             wait_for("Outbox automatically recovers failed RabbitMQ delivery", lambda: paid(failure["order_id"]))
-            assert len(request(urls["order-service"], "/orders")) == 3
+            assert len(request(urls["order-service"], "/orders", headers=list_headers)) == 3
             assert len(request(urls["payment-service"], "/payments?order_id=" + failure["order_id"])) == 1
             print("PASS: RabbitMQ recovery preserves one order and payment", flush=True)
             request(urls["order-service"], "/orders/" + order["id"] + "/cancel", {})
@@ -187,7 +197,7 @@ def main():
             for name in ["order-service", "payment-service", "product-service"]:
                 refresh_url(name)
             wait_for("PostgreSQL preserves order state after service restart", lambda: request(urls["order-service"], "/orders/" + order["id"])["status"] == "cancelled")
-            assert len(request(urls["order-service"], "/orders")) == 3
+            assert len(request(urls["order-service"], "/orders", headers=list_headers)) == 3
         except BaseException:
             logs = run(compose + ["logs", "--no-color", "--tail", "100"], check=False)
             print(logs.stdout, flush=True)

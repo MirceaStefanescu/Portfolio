@@ -5,6 +5,7 @@ services:
     build: ./services/gateway
     environment:
       JWT_SECRET: ${JWT_SECRET:?Set a random gateway JWT_SECRET of at least 32 bytes}
+      ORDER_LIST_TOKEN: ${ORDER_LIST_TOKEN:?Set a random ORDER_LIST_TOKEN of at least 32 characters}
       JWT_ISSUER: ${JWT_ISSUER:-portfolio}
       JWT_AUDIENCE: ${JWT_AUDIENCE:-commerce}
       REDIS_URL: redis://gateway-redis:6379/0
@@ -108,6 +109,7 @@ services:
   order-service:
     build: ./services/order-service
     environment:
+      ORDER_LIST_TOKEN: ${ORDER_LIST_TOKEN:?Set a random ORDER_LIST_TOKEN of at least 32 characters}
       DATABASE_URL: postgresql://orders:${ORDER_DB_PASSWORD:-local-orders-only}@postgres-orders:5432/orders
       DB_PATH: /data/orders.db
       PRODUCT_SERVICE_URL: http://product-service:8000
