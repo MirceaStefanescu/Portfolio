@@ -51,13 +51,17 @@ public class RagService {
         this.qdrantClient.ensureCollectionReady();
     }
 
-    public synchronized IngestResponse ingest(IngestRequest request, String actor) {
+    public IngestResponse ingest(IngestRequest request, String actor) {
+        List<String> chunks = chunker.chunk(request.content(), ragProperties.getChunkSize(), ragProperties.getChunkOverlap());
+        return storeDocument(request, actor, chunks);
+    }
+
+    private synchronized IngestResponse storeDocument(IngestRequest request, String actor, List<String> chunks) {
         String documentId = request.documentId();
         if (documentId == null || documentId.isBlank()) {
             documentId = UUID.randomUUID().toString();
         }
 
-        List<String> chunks = chunker.chunk(request.content(), ragProperties.getChunkSize(), ragProperties.getChunkOverlap());
         List<QdrantPoint> points = new ArrayList<>();
         List<float[]> vectors = embedBatch(chunks);
         int index = 0;

@@ -19,11 +19,14 @@ public class Chunker {
         String cleaned = text.trim();
         int start = 0;
         while (start < cleaned.length()) {
-            int end = Math.min(cleaned.length(), start + chunkSize);
+            int end = start + Math.min(chunkSize, cleaned.length() - start);
             if (end < cleaned.length()) {
-                int lastSpace = cleaned.lastIndexOf(' ', end);
-                if (lastSpace > start + chunkSize / 2) {
-                    end = lastSpace;
+                int midpoint = start + chunkSize / 2;
+                for (int split = end; split > midpoint; split--) {
+                    if (cleaned.charAt(split) == ' ') {
+                        end = split;
+                        break;
+                    }
                 }
             }
             String chunk = cleaned.substring(start, end).trim();
