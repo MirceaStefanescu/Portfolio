@@ -67,9 +67,12 @@ deny contains "Database public accessibility is prohibited" if {
     value.publicly_accessible == true
 }
 public_cidr(value) if { "0.0.0.0/0" in value.cidr_blocks }
-public_cidr(value) if { "::/0" in value.ipv6_cidr_blocks }
+public_cidr(value) if {
+    some cidr in value.ipv6_cidr_blocks
+    net.cidr_contains(cidr, "::/0")
+}
 public_cidr(value) if { value.cidr_ipv4 == "0.0.0.0/0" }
-public_cidr(value) if { value.cidr_ipv6 == "::/0" }
+public_cidr(value) if { net.cidr_contains(value.cidr_ipv6, "::/0") }
 deny contains "Internet-wide administrative ingress is prohibited" if {
     some value in ingress_objects
     public_cidr(value)
