@@ -3,12 +3,48 @@
 import json
 import math
 import re
+import subprocess
+import sys
 
 import requests
 
+_REGEX_TIMEOUT_SECONDS = 1.0
+_REGEX_WORKER = """
+import json
+import re
+import sys
+
+pattern, prediction = json.load(sys.stdin)
+try:
+    matched = re.fullmatch(pattern, prediction) is not None
+except re.error as error:
+    print(json.dumps([error.msg, error.pos]))
+else:
+    print(json.dumps(matched))
+"""
+
 
 def regex_grade(prediction: str, pattern: str) -> float:
-    return float(re.fullmatch(pattern, prediction) is not None)
+    """Score a Python regex full match, with a zero score on timeout."""
+    if not isinstance(pattern, str) or not isinstance(prediction, str):
+        raise TypeError("Regex grading requires a string pattern and prediction")
+    # Keep compilation and matching in a process that can be killed on timeout.
+    try:
+        result = subprocess.run(
+            [sys.executable, "-I", "-S", "-c", _REGEX_WORKER],
+            input=json.dumps([pattern, prediction]),
+            capture_output=True,
+            encoding="ascii",
+            timeout=_REGEX_TIMEOUT_SECONDS,
+            check=True,
+        )
+    except subprocess.TimeoutExpired:
+        return 0.0
+    matched = json.loads(result.stdout)
+    if isinstance(matched, list):
+        message, position = matched
+        raise re.error(message, pattern, position)
+    return float(matched)
 
 
 def tool_grade(prediction: str, expected: list[dict]) -> float:

@@ -1,8 +1,10 @@
 import json
+import re
 from unittest.mock import Mock
 
 import pytest
 
+from eval_harness import graders
 from eval_harness.cache import CachedModel
 from eval_harness.graders import SemanticGrader, cosine_similarity, regex_grade, tool_grade
 from eval_harness.models.http import HttpModel
@@ -71,6 +73,27 @@ def test_http_rejects_null_responses_and_keeps_structured_tools():
     assert json.loads(
         HttpModel._extract_text({"choices": [{"message": {"tool_calls": calls}}]})
     ) == {"tool_calls": calls}
+
+
+def test_regex_preserves_python_syntax_and_invalid_pattern_errors():
+    assert regex_grade("café café", r"(?P<word>\w+) (?P=word)") == 1
+    with pytest.raises(re.error) as error:
+        regex_grade("invoice", "(")
+    assert error.value.pattern == "("
+    assert error.value.pos == 0
+
+
+def test_regex_timeout_still_writes_score_and_summary(tmp_path, monkeypatch):
+    monkeypatch.setattr(graders, "_REGEX_WORKER", "import time; time.sleep(30)")
+    dataset = tmp_path / "slow.jsonl"
+    dataset.write_text(
+        json.dumps({"input": "invoice", "metadata": {"pattern": "INV", "mock_answer": "INV"}})
+        + "\n"
+    )
+    result = run_evaluation(TaskConfig("regex", dataset, ["regex"]), MockModel(), tmp_path, "slow")
+    assert result["summary"]["metrics"] == {"regex": 0.0}
+    scores = (tmp_path / "slow" / "scores.jsonl").read_text().splitlines()
+    assert [json.loads(line)["scores"] for line in scores] == [{"regex": 0.0}]
 
 
 def test_semantic_grader_checks_indexed_response(monkeypatch):

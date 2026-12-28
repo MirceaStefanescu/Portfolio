@@ -100,8 +100,18 @@ The workflow in `.github/workflows/llmops-eval-harness-ci.yml` runs `ruff`, `pyt
 ## Task graders and response caching
 
 The runner supports `regex`, `tool_calls`, and `semantic_similarity` in addition to the original metrics.
-`regex` applies a full match against `metadata.pattern` (or `expected`). For tool tasks,
-set `metadata.expected_tool_calls` to an ordered array of `{ "name": "lookup", "arguments": { "id": 3 } }`.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:f8b13d5b6b68cfaa217fc257f48c7566c192c336da706aeaea3869fbba1b413f -->
+
+`regex` applies a Python regex full match against `metadata.pattern` (or `expected`).
+Each pattern is compiled and matched in a separate process. If that process exceeds the one-second
+budget, the record scores zero for `regex` and evaluation continues. Invalid patterns still raise
+a regex error.
+
+For tool tasks, set `metadata.expected_tool_calls` to an ordered array of `{ "name": "lookup", "arguments": { "id": 3 } }`.
+
+<!-- /coderabbit-ai-generated:v1 -->
 Responses use `{ "tool_calls": [...] }`; OpenAI function-call responses are also accepted.
 Optional `metadata.tools` carries OpenAI tool schemas to the HTTP adapter. Tools are never executed.
 
