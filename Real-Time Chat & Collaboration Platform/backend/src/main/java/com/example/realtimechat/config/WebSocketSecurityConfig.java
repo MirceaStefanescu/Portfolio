@@ -4,6 +4,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.messaging.Message;
+import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
 import org.springframework.messaging.simp.SimpMessageType;
 import org.springframework.security.authorization.AuthenticatedAuthorizationManager;
 import org.springframework.security.authorization.AuthorizationDecision;
@@ -23,6 +24,10 @@ public class WebSocketSecurityConfig {
         ? (authentication, message) -> new AuthorizationDecision(true)
         : AuthenticatedAuthorizationManager.authenticated();
     return messages
+        // Spring's disconnect message must still reach the broker to remove subscriptions.
+        .matchers(message -> SimpMessageHeaderAccessor.getMessageType(message.getHeaders()) != SimpMessageType.DISCONNECT
+            && WebSocketSessionLifecycle.isRevoked(SimpMessageHeaderAccessor.getSessionAttributes(message.getHeaders())))
+        .denyAll()
         .nullDestMatcher().access(access)
         .simpSubscribeDestMatchers("/topic/rooms/*", "/topic/rooms/*/presence", "/user/queue/receipts").access(access)
         .simpTypeMatchers(SimpMessageType.SUBSCRIBE).denyAll()
