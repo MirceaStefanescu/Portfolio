@@ -5,7 +5,6 @@ Requires Docker, kubectl, kind, Python 3.11+, and KEDA in an existing disposable
 Kind cluster. Only the newly created namespace is removed unless --keep is set.
 """
 import argparse
-import datetime as dt
 import json
 import os
 from pathlib import Path
@@ -155,7 +154,8 @@ def main():
         api = forward("predictive-analytics-api", 8080)
         wait(lambda: http(api, "/api/health")["status"] == "ok", "API")
         # Build a finite known backlog before starting consumers. KEDA must act on real lag.
-        base = int(time.time() // 30 * 30000)
+        # Backdate the fixture so all four windows end before the live run.
+        base = int(time.time() // 30 * 30000) - 180000
         records = "\n".join(json.dumps({"eventType": "sensor.kubernetes", "value": 35.0,
                             "timestamp": base + n * 100}) for n in range(1000)) + "\n"
         run(scoped + ["exec", "-i", "deployment/kafka", "--", "kafka-console-producer", "--bootstrap-server",
@@ -185,8 +185,7 @@ def main():
         # Event-time watermarks are rebuilt from new events after recovery. Close
         # every backlog window with a fresh event, then verify all 1,000 records
         # exactly once. An intermediate partial SQL batch is not a stable baseline.
-        http(api, "/api/events", {"eventType": "sensor.kubernetes", "value": 35,
-                                   "timestamp": dt.datetime.fromtimestamp((base + 180000) / 1000, dt.timezone.utc).isoformat()})
+        http(api, "/api/events", {"eventType": "sensor.kubernetes", "value": 35})
         rows = wait(lambda: (values if len(values := http(api, "/api/predictions?eventType=sensor.kubernetes&limit=20")) == 4 else None), "Four complete post-rescale windows")
         assert sorted(row["eventCount"] for row in rows) == [100, 300, 300, 300], rows
         assert len({(row["windowStart"], row["windowEnd"]) for row in rows}) == 4, rows
