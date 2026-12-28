@@ -47,6 +47,7 @@ public class ChatWebSocketController {
   @MessageMapping("/rooms/{roomId}/presence")
   public void activity(@DestinationVariable UUID roomId, @Payload Activity request, Principal principal,
                        @Header("simpSessionId") String session) {
-    presence.update(roomId, session, principal != null ? principal.getName() : request.sender(), request.typing(), request.leave());
+    String identity = principal != null ? principal.getName() : null;
+    presence.update(roomId, session, identity, identity != null ? identity : request.sender(), request.typing(), request.leave());
   }
 }
